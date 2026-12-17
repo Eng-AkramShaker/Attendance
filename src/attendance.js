@@ -8,8 +8,8 @@ function validZone(zone) { try {
 catch {
     return false;
 } }
-function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days)] : []; const start = '00:00', end = '23:59', zone = String(x.zone); if (!title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6) || !validZone(zone))
-    throw Error('أكمل اسم الحلقة والأسماء واختر أيام التحفيظ والتوقيت بصورة صحيحة.'); return { title, names, days: JSON.stringify(days.sort((a, b) => a - b)), start, end, zone }; }
+function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days)] : []; const start = '00:00', end = '23:59', zone = String(x.zone), teacher = String(x.teacher || '').trim(), meeting = String(x.meeting || ''), protectedMode = x.protected === false ? 0 : 1; if (!teacher || teacher.length > 100 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(meeting) || !title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6) || !validZone(zone))
+    throw Error('أكمل اسم المعلمة والأسماء وأيام التحفيظ ووقت الحلقة بصورة صحيحة.'); return { title, names, days: JSON.stringify(days.sort((a, b) => a - b)), start, end, zone, teacher, meeting, protectedMode }; }
 function open(c, t) { return JSON.parse(c.days).includes(t.day); }
 function response(x, status = 200) { return Response.json(x, { status, headers: { 'Cache-Control': 'no-store' } }); }
 export async function handleAttendance(request, env) {
@@ -28,7 +28,7 @@ export async function handleAttendance(request, env) {
                 return response({ error: 'رابط إنشاء الحلقة غير صحيح.' }, 403);
             const f = config(x);
             const id = uuid(), admin = uuid(), access = uuid();
-            await db.batch([db.prepare('INSERT INTO circles VALUES (?,?,?,?,?,?,?,?)').bind(id, f.title, admin, access, f.days, f.start, f.end, f.zone), ...f.names.map(name => db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), id, name, pin()))]);
+            await db.batch([db.prepare('INSERT INTO circles (id,title,admin,access,days,start,end,zone,teacher,meeting,protected) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.title, admin, access, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode), ...f.names.map(name => db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), id, name, pin()))]);
             return response({ admin, access });
         }
         const adminAction = ['admin', 'update'].includes(x.action);
@@ -37,30 +37,32 @@ export async function handleAttendance(request, env) {
             return response({ error: 'هذا الرابط غير صالح.' }, 404);
         const t = clock(c.zone);
         if (x.action === 'admin')
-            return response({ title: c.title, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
         if (x.action === 'update') {
             const f = config(x);
             const found = await all('SELECT id,name FROM students WHERE circle=?', c.id);
             const byName = new Map(found.map(s => [s.name, s.id]));
-            const statements = [db.prepare('UPDATE circles SET title=?, days=?, start=?, end=?, zone=? WHERE id=?').bind(f.title, f.days, f.start, f.end, f.zone, c.id), db.prepare('UPDATE students SET active=0 WHERE circle=?').bind(c.id), ...f.names.map(name => byName.has(name) ? db.prepare('UPDATE students SET active=1 WHERE id=? AND circle=?').bind(byName.get(name), c.id) : db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), c.id, name, pin()))];
+            const statements = [db.prepare('UPDATE circles SET title=?, days=?, start=?, end=?, zone=?, teacher=?, meeting=?, protected=? WHERE id=?').bind(f.title, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode, c.id), db.prepare('UPDATE students SET active=0 WHERE circle=?').bind(c.id), ...f.names.map(name => byName.has(name) ? db.prepare('UPDATE students SET active=1 WHERE id=? AND circle=?').bind(byName.get(name), c.id) : db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), c.id, name, pin()))];
             await db.batch(statements);
             return response({ ok: true });
         }
         if (x.action === 'mark') {
             if (!open(c, t) || x.date !== t.date)
                 return response({ error: 'التسجيل مغلق الآن.' }, 409);
-            if (!['present', 'absent'].includes(x.state))
+            if (x.state !== 'present')
                 return response({ error: 'اختيار غير صالح.' }, 400);
             const s = await get('SELECT * FROM students WHERE id=? AND circle=? AND active=1', String(x.student), c.id);
             if (!s)
                 return response({ error: 'الاسم غير موجود.' }, 404);
-            const bucket = Math.floor(Date.now() / 600000);
-            const tries = await get('SELECT count FROM attempts WHERE circle=? AND student=? AND bucket=?', c.id, s.id, bucket);
-            if ((tries?.count || 0) >= 10)
-                return response({ error: 'محاولات كثيرة، انتظر عشر دقائق.' }, 429);
-            if (String(x.pin) !== s.pin) {
-                await db.prepare('INSERT INTO attempts VALUES (?,?,?,1) ON CONFLICT(circle,student,bucket) DO UPDATE SET count=count+1').bind(c.id, s.id, bucket).run();
-                return response({ error: 'الرمز الشخصي غير صحيح.' }, 403);
+            if (c.protected) {
+                const bucket = Math.floor(Date.now() / 600000);
+                const tries = await get('SELECT count FROM attempts WHERE circle=? AND student=? AND bucket=?', c.id, s.id, bucket);
+                if ((tries?.count || 0) >= 10)
+                    return response({ error: 'محاولات كثيرة، انتظر عشر دقائق.' }, 429);
+                if (String(x.pin) !== s.pin) {
+                    await db.prepare('INSERT INTO attempts VALUES (?,?,?,1) ON CONFLICT(circle,student,bucket) DO UPDATE SET count=count+1').bind(c.id, s.id, bucket).run();
+                    return response({ error: 'الرمز الشخصي غير صحيح.' }, 403);
+                }
             }
             const result = await db.prepare('INSERT OR IGNORE INTO attendance VALUES (?,?,?,?,?)').bind(c.id, s.id, t.date, x.state, new Date().toISOString()).run();
             if (!result.meta.changes)
@@ -72,7 +74,7 @@ export async function handleAttendance(request, env) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > t.date)
                 return response({ error: 'تاريخ غير صالح.' }, 400);
             const rows = await all('SELECT s.id,s.name,a.state FROM students s LEFT JOIN attendance a ON a.student=s.id AND a.circle=s.circle AND a.date=? WHERE s.circle=? AND (s.active=1 OR a.state IS NOT NULL) ORDER BY s.rowid', date, c.id);
-            return response({ title: c.title, date, today: t.date, open: date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, date, today: t.date, open: date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
         }
         return response({ error: 'طلب غير معروف.' }, 400);
     }

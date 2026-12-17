@@ -4,27 +4,27 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {handleAttendance} from '../src/attendance.js';
 
-function localD1(){const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));return {prepare(sql){return {bind(...args){return {first:async()=>db.prepare(sql).get(...args)||null,all:async()=>({results:db.prepare(sql).all(...args)}),run:async()=>({meta:db.prepare(sql).run(...args)})}}}},async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}},close(){db.close()}}}
+function localD1(){const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0002_teacher_meeting.sql',import.meta.url),'utf8'));return {prepare(sql){return {bind(...args){return {first:async()=>db.prepare(sql).get(...args)||null,all:async()=>({results:db.prepare(sql).all(...args)}),run:async()=>({meta:db.prepare(sql).run(...args)})}}}},async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}},close(){db.close()}}}
 
 test('teacher, student, access control, whole selected days and immutable attendance',async()=>{
  const db=localD1();const env={DB:db,TEACHER_INVITE:'test-invite-only'};
  const send=async(action,key,more={})=>{const r=await handleAttendance(new Request('https://example.invalid/api/attendance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,key,...more})}),env);return {code:r.status,...await r.json()}};
- const now=new Date(),today=now.toISOString().slice(0,10),day=now.getUTCDay(),opts={title:'حلقة اختبار',names:'طالبة اختبار أ\nطالبة اختبار ب',days:[day],zone:'UTC'};
+ const now=new Date(),today=now.toISOString().slice(0,10),day=now.getUTCDay(),opts={title:'حلقة اختبار',names:'طالبة اختبار أ\nطالبة اختبار ب',days:[day],zone:'UTC',teacher:'معلمة اختبار',meeting:'16:00',protected:true};
  assert.equal((await send('create','bad',opts)).code,403);
  assert.notEqual((await send('create',env.TEACHER_INVITE,{...opts,days:[]})).code,200);
  const c=await send('create',env.TEACHER_INVITE,opts);assert.equal(c.code,200);
- const a=await send('admin',c.admin);assert.equal(a.students.length,2);assert.deepEqual(a.days,[day]);assert.equal(a.start,'00:00');assert.equal(a.end,'23:59');assert.match(a.students[0].pin,/^[0-9]{6}$/);
+ const a=await send('admin',c.admin);assert.equal(a.students.length,2);assert.equal(a.teacher,opts.teacher);assert.equal(a.meeting,opts.meeting);assert.deepEqual(a.days,[day]);assert.equal(a.start,'00:00');assert.equal(a.end,'23:59');assert.match(a.students[0].pin,/^[0-9]{6}$/);
  assert.equal((await send('admin',c.access)).code,404);
  await db.prepare('UPDATE circles SET start=?,end=? WHERE admin=?').bind('12:00','12:00',c.admin).run();
  const v=await send('view',c.access);assert.equal(v.open,true);assert.equal(v.rows.length,2);assert.ok(!('pin' in v.rows[0]));
  const s=a.students[0];assert.equal((await send('mark',c.access,{student:s.id,pin:'invalid',state:'present',date:today})).code,403);
  assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'present',date:today})).code,200);
- assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'absent',date:today})).code,409);
+ assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'present',date:today})).code,409);
  assert.equal((await send('view',c.access,{date:today})).rows[0].state,'present');
  assert.equal((await send('update',c.access,opts)).code,404);
  const changed={...opts,names:'طالبة اختبار أ\nطالبة جديدة',days:[(day+1)%7,(day+2)%7,(day+3)%7]};
  assert.equal((await send('update',c.admin,changed)).code,200);
  const a2=await send('admin',c.admin);assert.equal(a2.students[0].id,s.id);assert.equal(a2.students[0].pin,s.pin);assert.equal(a2.students.length,2);
  const v2=await send('view',c.access);assert.equal(v2.open,false);assert.equal((await send('mark',c.access,{student:a2.students[1].id,pin:a2.students[1].pin,state:'present',date:today})).code,409);
- assert.equal(v2.rows[0].state,'present');db.close();
+ assert.equal(v2.rows[0].state,'present');const simple=await send('create',env.TEACHER_INVITE,{...opts,protected:false});assert.equal(simple.code,200);const roster=await send('view',simple.access);assert.equal(roster.protected,false);assert.equal((await send('mark',simple.access,{student:roster.rows[0].id,state:'present',date:today})).code,200);assert.equal((await send('mark',simple.access,{student:roster.rows[0].id,state:'present',date:today})).code,409);assert.equal((await send('view',simple.access)).rows[0].state,'present');db.close();
 });
