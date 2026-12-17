@@ -1,14 +1,8 @@
 const uuid = () => crypto.randomUUID().replaceAll('-', '');
 const pin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-function clock(zone) { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()); const p = Object.fromEntries(parts.map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) }; }
-function validZone(zone) { try {
-    new Intl.DateTimeFormat('en', { timeZone: zone });
-    return true;
-}
-catch {
-    return false;
-} }
-function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days)] : []; const start = '00:00', end = '23:59', zone = String(x.zone), teacher = String(x.teacher || '').trim(), meeting = String(x.meeting || ''), protectedMode = x.protected === false ? 0 : 1; if (!teacher || teacher.length > 100 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(meeting) || !title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6) || !validZone(zone))
+const EGYPT_ZONE = 'Africa/Cairo';
+function clock() { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: EGYPT_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()); const p = Object.fromEntries(parts.map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) }; }
+function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days)] : []; const start = '00:00', end = '23:59', zone = EGYPT_ZONE, teacher = String(x.teacher || '').trim(), meeting = String(x.meeting || ''), protectedMode = x.protected === false ? 0 : 1; if (!teacher || teacher.length > 100 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(meeting) || !title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6))
     throw Error('أكمل اسم المعلمة والأسماء وأيام التحفيظ ووقت الحلقة بصورة صحيحة.'); return { title, names, days: JSON.stringify(days.sort((a, b) => a - b)), start, end, zone, teacher, meeting, protectedMode }; }
 function open(c, t) { return JSON.parse(c.days).includes(t.day); }
 function response(x, status = 200) { return Response.json(x, { status, headers: { 'Cache-Control': 'no-store' } }); }
@@ -35,7 +29,7 @@ export async function handleAttendance(request, env) {
                 list.push(student);
                 byCircle.set(student.circle, list);
             }
-            return response({ circles: circles.map(c => ({ ...c, days: JSON.parse(c.days), students: byCircle.get(c.id) || [] })), stats: { circles: circles.length, students: students.length, records: circles.reduce((n, c) => n + Number(c.records), 0) } });
+            return response({ circles: circles.map(c => ({ ...c, zone: EGYPT_ZONE, days: JSON.parse(c.days), students: byCircle.get(c.id) || [] })), stats: { circles: circles.length, students: students.length, records: circles.reduce((n, c) => n + Number(c.records), 0) } });
         }
         if (x.action === 'owner_delete') {
             if (!isOwner)
@@ -78,13 +72,13 @@ export async function handleAttendance(request, env) {
             return response({ error: 'هذا الرابط غير صالح.' }, 404);
         if (c.archived)
             return response({ error: 'هذه الحلقة مؤرشفة حالياً.' }, 410);
-        const t = clock(c.zone);
+        const t = clock();
         if (x.action === 'admin') {
             const month = t.date.slice(0, 7), year = Number(month.slice(0, 4)), monthNumber = Number(month.slice(5, 7));
             const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
             const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
             const students = await all("SELECT s.id,s.name,s.pin,(SELECT COUNT(*) FROM attendance a WHERE a.circle=s.circle AND a.student=s.id AND a.state='present' AND a.date>=? AND a.date<?) AS monthlyPresent FROM students s WHERE s.circle=? AND s.active=1 ORDER BY s.rowid", month + '-01', nextMonth, c.id);
-            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, month, daysInMonth, students });
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: EGYPT_ZONE, access: c.access, month, daysInMonth, students });
         }
         if (x.action === 'update') {
             const f = config(x);
@@ -122,7 +116,7 @@ export async function handleAttendance(request, env) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > t.date)
                 return response({ error: 'تاريخ غير صالح.' }, 400);
             const rows = await all('SELECT s.id,s.name,a.state FROM students s LEFT JOIN attendance a ON a.student=s.id AND a.circle=s.circle AND a.date=? WHERE s.circle=? AND (s.active=1 OR a.state IS NOT NULL) ORDER BY s.rowid', date, c.id);
-            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, date, today: t.date, open: x.action === 'view' && date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, date, today: t.date, open: x.action === 'view' && date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: EGYPT_ZONE, rows });
         }
         return response({ error: 'طلب غير معروف.' }, 400);
     }
