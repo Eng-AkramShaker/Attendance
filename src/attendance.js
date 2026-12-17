@@ -37,6 +37,23 @@ export async function handleAttendance(request, env) {
             }
             return response({ circles: circles.map(c => ({ ...c, days: JSON.parse(c.days), students: byCircle.get(c.id) || [] })), stats: { circles: circles.length, students: students.length, records: circles.reduce((n, c) => n + Number(c.records), 0) } });
         }
+        if (x.action === 'owner_delete') {
+            if (!isOwner)
+                return response({ error: 'لوحة الإدارة خاصة بالمالك.' }, 403);
+            if (x.confirm !== true)
+                return response({ error: 'يجب تأكيد الحذف النهائي.' }, 400);
+            const id = String(x.id || '');
+            const target = await get('SELECT id,archived FROM circles WHERE id=?', id);
+            if (!target)
+                return response({ error: 'الحلقة غير موجودة.' }, 404);
+            if (!target.archived)
+                return response({ error: 'انقل الحلقة إلى الأرشيف أولاً.' }, 409);
+            const statements = ['attendance', 'attempts', 'students'].map(table => db.prepare('DELETE FROM ' + table + ' WHERE circle IN (SELECT id FROM circles WHERE id=? AND archived=1)').bind(id));
+            const result = await db.batch([...statements, db.prepare('DELETE FROM circles WHERE id=? AND archived=1').bind(id)]);
+            if (!result[result.length - 1].meta.changes)
+                return response({ error: 'الحلقة لم تعد مؤرشفة.' }, 409);
+            return response({ ok: true });
+        }
         if (x.action === 'owner_archive') {
             if (!isOwner)
                 return response({ error: 'لوحة الإدارة خاصة بالمالك.' }, 403);
@@ -68,7 +85,7 @@ export async function handleAttendance(request, env) {
             const f = config(x);
             const found = await all('SELECT id,name FROM students WHERE circle=?', c.id);
             const byName = new Map(found.map(s => [s.name, s.id]));
-            const statements = [db.prepare('UPDATE circles SET title=?, days=?, start=?, end=?, zone=?, teacher=?, meeting=?, protected=? WHERE id=?').bind(f.title, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode, c.id), db.prepare('UPDATE students SET active=0 WHERE circle=?').bind(c.id), ...f.names.map(name => byName.has(name) ? db.prepare('UPDATE students SET active=1 WHERE id=? AND circle=?').bind(byName.get(name), c.id) : db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), c.id, name, pin()))];
+            const statements = [db.prepare('UPDATE circles SET title=?, days=?, start=?, end=?, zone=?, teacher=?, meeting=?, protected=? WHERE id=?').bind(f.title, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode, c.id), db.prepare('UPDATE students SET active=0 WHERE circle=?').bind(c.id), ...f.names.map(name => byName.has(name) ? db.prepare('UPDATE students SET active=1 WHERE id=? AND circle=?').bind(byName.get(name), c.id) : db.prepare('INSERT INTO students (id,circle,name,pin,active) SELECT ?,?,?,?,1 WHERE EXISTS (SELECT 1 FROM circles WHERE id=? AND archived=0)').bind(uuid(), c.id, name, pin(), c.id))];
             await db.batch(statements);
             return response({ ok: true });
         }
@@ -90,7 +107,7 @@ export async function handleAttendance(request, env) {
                     return response({ error: 'الرمز الشخصي غير صحيح.' }, 403);
                 }
             }
-            const result = await db.prepare('INSERT OR IGNORE INTO attendance VALUES (?,?,?,?,?)').bind(c.id, s.id, t.date, x.state, new Date().toISOString()).run();
+            const result = await db.prepare('INSERT OR IGNORE INTO attendance (circle,student,date,state,recorded) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM circles WHERE id=? AND archived=0)').bind(c.id, s.id, t.date, x.state, new Date().toISOString(), c.id).run();
             if (!result.meta.changes)
                 return response({ error: 'تم تسجيل حضوركِ لهذا اليوم مسبقاً ولا يمكن تعديله.' }, 409);
             return response({ ok: true });
