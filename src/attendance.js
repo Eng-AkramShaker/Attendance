@@ -1,10 +1,16 @@
 const uuid = () => crypto.randomUUID().replaceAll('-', '');
 const pin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
-const zones = ['Africa/Cairo', 'Asia/Riyadh', 'Asia/Kolkata', 'Asia/Dubai', 'Asia/Amman', 'Africa/Khartoum', 'Europe/London', 'UTC'];
 function clock(zone) { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()); const p = Object.fromEntries(parts.map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) }; }
-function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days.map(Number))] : []; const start = String(x.start), end = String(x.end), zone = String(x.zone); if (!title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || days.length !== 2 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || start > end || !zones.includes(zone))
-    throw Error('أكمل اسم الحلقة والأسماء واليومين والموعد بصورة صحيحة.'); return { title, names, days: JSON.stringify(days), start, end, zone }; }
-function open(c, t) { return JSON.parse(c.days).includes(t.day) && t.time >= c.start && t.time <= c.end; }
+function validZone(zone) { try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+}
+catch {
+    return false;
+} }
+function config(x) { const title = String(x.title || '').trim(); const names = [...new Set(String(x.names || '').split('\n').map(s => s.trim()).filter(Boolean))]; const days = Array.isArray(x.days) ? [...new Set(x.days)] : []; const start = '00:00', end = '23:59', zone = String(x.zone); if (!title || title.length > 100 || !names.length || names.length > 100 || names.some(s => s.length > 100) || !days.length || days.length > 7 || days.some(d => !Number.isInteger(d) || d < 0 || d > 6) || !validZone(zone))
+    throw Error('أكمل اسم الحلقة والأسماء واختر أيام التحفيظ والتوقيت بصورة صحيحة.'); return { title, names, days: JSON.stringify(days.sort((a, b) => a - b)), start, end, zone }; }
+function open(c, t) { return JSON.parse(c.days).includes(t.day); }
 function response(x, status = 200) { return Response.json(x, { status, headers: { 'Cache-Control': 'no-store' } }); }
 export async function handleAttendance(request, env) {
     try {
@@ -31,7 +37,7 @@ export async function handleAttendance(request, env) {
             return response({ error: 'هذا الرابط غير صالح.' }, 404);
         const t = clock(c.zone);
         if (x.action === 'admin')
-            return response({ title: c.title, days: JSON.parse(c.days), start: c.start, end: c.end, zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
+            return response({ title: c.title, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
         if (x.action === 'update') {
             const f = config(x);
             const found = await all('SELECT id,name FROM students WHERE circle=?', c.id);
@@ -66,7 +72,7 @@ export async function handleAttendance(request, env) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > t.date)
                 return response({ error: 'تاريخ غير صالح.' }, 400);
             const rows = await all('SELECT s.id,s.name,a.state FROM students s LEFT JOIN attendance a ON a.student=s.id AND a.circle=s.circle AND a.date=? WHERE s.circle=? AND (s.active=1 OR a.state IS NOT NULL) ORDER BY s.rowid', date, c.id);
-            return response({ title: c.title, date, today: t.date, open: date === t.date && open(c, t), days: JSON.parse(c.days), start: c.start, end: c.end, zone: c.zone, rows });
+            return response({ title: c.title, date, today: t.date, open: date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
         }
         return response({ error: 'طلب غير معروف.' }, 400);
     }
