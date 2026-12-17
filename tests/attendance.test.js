@@ -20,7 +20,7 @@ test('teacher, student, access control, whole selected days and immutable attend
  const s=a.students[0];assert.equal((await send('mark',c.access,{student:s.id,pin:'invalid',state:'present',date:today})).code,403);
  assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'present',date:today})).code,200);
  assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'present',date:today})).code,409);
- assert.equal((await send('view',c.access,{date:today})).rows[0].state,'present');
+ assert.equal((await send('view',c.access,{date:today})).rows[0].state,'present');const yesterday=new Date(now.getTime()-86400000).toISOString().slice(0,10);assert.equal((await send('view',c.access,{date:yesterday})).date,today);assert.equal((await send('history',c.access,{date:yesterday})).code,404);const history=await send('history',c.admin,{date:yesterday});assert.equal(history.date,yesterday);assert.equal(history.open,false);assert.equal((await send('mark',c.access,{student:s.id,pin:s.pin,state:'present',date:yesterday})).code,409);
  assert.equal((await send('update',c.access,opts)).code,404);
  const changed={...opts,names:'طالبة اختبار أ\nطالبة جديدة',days:[(day+1)%7,(day+2)%7,(day+3)%7]};
  assert.equal((await send('update',c.admin,changed)).code,200);

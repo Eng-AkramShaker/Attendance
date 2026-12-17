@@ -31,7 +31,7 @@ export async function handleAttendance(request, env) {
             await db.batch([db.prepare('INSERT INTO circles (id,title,admin,access,days,start,end,zone,teacher,meeting,protected) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.title, admin, access, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode), ...f.names.map(name => db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), id, name, pin()))]);
             return response({ admin, access });
         }
-        const adminAction = ['admin', 'update'].includes(x.action);
+        const adminAction = ['admin', 'update', 'history'].includes(x.action);
         const c = await get(adminAction ? 'SELECT * FROM circles WHERE admin=?' : 'SELECT * FROM circles WHERE access=?', key);
         if (!c)
             return response({ error: 'هذا الرابط غير صالح.' }, 404);
@@ -69,12 +69,12 @@ export async function handleAttendance(request, env) {
                 return response({ error: 'تم تسجيل حضوركِ لهذا اليوم مسبقاً ولا يمكن تعديله.' }, 409);
             return response({ ok: true });
         }
-        if (x.action === 'view') {
-            const date = x.date ? String(x.date) : t.date;
+        if (x.action === 'view' || x.action === 'history') {
+            const date = x.action === 'history' && x.date ? String(x.date) : t.date;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > t.date)
                 return response({ error: 'تاريخ غير صالح.' }, 400);
             const rows = await all('SELECT s.id,s.name,a.state FROM students s LEFT JOIN attendance a ON a.student=s.id AND a.circle=s.circle AND a.date=? WHERE s.circle=? AND (s.active=1 OR a.state IS NOT NULL) ORDER BY s.rowid', date, c.id);
-            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, date, today: t.date, open: date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, date, today: t.date, open: x.action === 'view' && date === t.date && open(c, t), days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, rows });
         }
         return response({ error: 'طلب غير معروف.' }, 400);
     }
