@@ -11,3 +11,5 @@ html{background:#eff5f0;background-image:radial-gradient(ellipse at 50% 0%,#dceb
 
 .edit-settings[hidden]{display:none!important}
 .compact-actions .new-circle{grid-column:1/-1}
+
+.circle-switch{display:block;padding-bottom:9px;border-bottom:1px solid #d7e5db;margin-bottom:10px!important;color:#17684b}.circle-switch select{display:block;width:100%;border:1px solid #bcd2c2;border-radius:7px;background:#f2f8f3;color:#184e38;font:inherit;font-weight:600;box-sizing:border-box}

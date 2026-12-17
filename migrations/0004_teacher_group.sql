@@ -1,0 +1,1 @@
+ALTER TABLE circles ADD COLUMN teacher_group TEXT NOT NULL DEFAULT '';

@@ -59,16 +59,18 @@ export async function handleAttendance(request, env) {
             return response({ ok: true });
         }
         if (x.action === 'create' || x.action === 'create_related') {
+            let teacherGroup = '';
             if (x.action === 'create_related') {
-                const source = await get('SELECT id FROM circles WHERE admin=? AND archived=0', key);
+                const source = await get('SELECT id,teacher_group FROM circles WHERE admin=? AND archived=0', key);
                 if (!source)
                     return response({ error: 'رابط المعلمة غير صحيح أو الحلقة مؤرشفة.' }, 403);
+                teacherGroup = source.teacher_group || source.id;
             }
             else if (!(env.TEACHER_INVITE && key === env.TEACHER_INVITE) && !isOwner)
                 return response({ error: 'رابط إنشاء الحلقة غير صحيح.' }, 403);
             const f = config(x);
             const id = uuid(), admin = uuid(), access = uuid();
-            await db.batch([db.prepare('INSERT INTO circles (id,title,admin,access,days,start,end,zone,teacher,meeting,protected) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.title, admin, access, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode), ...f.names.map(name => db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), id, name, pin()))]);
+            await db.batch([db.prepare('INSERT INTO circles (id,title,admin,access,days,start,end,zone,teacher,meeting,protected,teacher_group) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').bind(id, f.title, admin, access, f.days, f.start, f.end, f.zone, f.teacher, f.meeting, f.protectedMode, teacherGroup || id), ...f.names.map(name => db.prepare('INSERT INTO students (id,circle,name,pin,active) VALUES (?,?,?,?,1)').bind(uuid(), id, name, pin()))]);
             return response({ admin, access });
         }
         const adminAction = ['admin', 'update', 'history'].includes(x.action);
@@ -83,7 +85,10 @@ export async function handleAttendance(request, env) {
             const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
             const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
             const students = await all("SELECT s.id,s.name,s.pin,(SELECT COUNT(*) FROM attendance a WHERE a.circle=s.circle AND a.student=s.id AND a.state='present' AND a.date>=? AND a.date<?) AS monthlyPresent FROM students s WHERE s.circle=? AND s.active=1 ORDER BY s.rowid", month + '-01', nextMonth, c.id);
-            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: EGYPT_ZONE, access: c.access, month, daysInMonth, students });
+            const group = c.teacher_group || c.id;
+            const related = await all('SELECT id,title,admin,days,meeting,(SELECT COUNT(*) FROM students s WHERE s.circle=c.id AND s.active=1) AS studentCount FROM circles c WHERE c.archived=0 AND (c.id=? OR c.teacher_group=?) ORDER BY c.rowid', group, group);
+            const relatedCircles = related.map(r => ({ ...r, days: JSON.parse(r.days) }));
+            return response({ relatedCircles, title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: EGYPT_ZONE, access: c.access, month, daysInMonth, students });
         }
         if (x.action === 'update') {
             const f = config(x);
