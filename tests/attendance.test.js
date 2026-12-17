@@ -41,5 +41,5 @@ test('teacher, student, access control, whole selected days and immutable attend
  assert.equal((await send('owner_delete',env.OWNER_KEY,{id:circle.id,confirm:true})).code,200);
  for(const table of ['students','attendance','attempts'])assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM '+table+' WHERE circle=?').bind(circle.id).first()).n,0);
  assert.equal((await send('view',simple.access)).code,404);assert.equal((await send('owner_archive',env.OWNER_KEY,{id:circle.id,archived:false})).code,404);
- const after=await send('owner_list',env.OWNER_KEY);assert.equal(after.stats.circles,2);assert.equal(after.stats.records,1);assert.ok(!after.circles.some(c=>c.id===circle.id));db.close();
+ const after=await send('owner_list',env.OWNER_KEY);assert.equal(after.stats.circles,2);assert.equal(after.stats.records,1);assert.ok(!after.circles.some(c=>c.id===circle.id));assert.equal((await send('create_related',c.access,opts)).code,403);const related=await send('create_related',c.admin,{...opts,title:'حلقة ثانية',names:'طالبة جديدة'});assert.equal(related.code,200);assert.notEqual(related.admin,c.admin);assert.notEqual(related.access,c.access);assert.equal((await send('admin',related.admin)).students.length,1);assert.equal((await send('admin',c.admin)).students.length,2);db.close();
 });

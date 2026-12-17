@@ -58,8 +58,13 @@ export async function handleAttendance(request, env) {
                 return response({ error: 'الحلقة غير موجودة.' }, 404);
             return response({ ok: true });
         }
-        if (x.action === 'create') {
-            if (!(env.TEACHER_INVITE && key === env.TEACHER_INVITE) && !isOwner)
+        if (x.action === 'create' || x.action === 'create_related') {
+            if (x.action === 'create_related') {
+                const source = await get('SELECT id FROM circles WHERE admin=? AND archived=0', key);
+                if (!source)
+                    return response({ error: 'رابط المعلمة غير صحيح أو الحلقة مؤرشفة.' }, 403);
+            }
+            else if (!(env.TEACHER_INVITE && key === env.TEACHER_INVITE) && !isOwner)
                 return response({ error: 'رابط إنشاء الحلقة غير صحيح.' }, 403);
             const f = config(x);
             const id = uuid(), admin = uuid(), access = uuid();
