@@ -14,6 +14,10 @@
 
 تاريخ الطالبات ثابت حسب اليوم الحالي في المنطقة الزمنية للحلقة؛ سجل الأيام السابقة متاح للمعلمة من رابط الإدارة فقط.
 
+## لوحة المالك
+
+اضبط متغير البيئة السري `OWNER_KEY` على قيمة عشوائية طويلة مستقلة عن رمز المعلمات. افتح `https://YOUR-SITE/#owner=YOUR_OWNER_KEY` لعرض جميع الحلقات والطالبات والإحصاءات والبحث وإضافة الحلقات وأرشفتها واستعادتها. لا تشارك هذا الرابط. الحذف أرشفة لا يمحو البيانات.
+
 ## التشغيل المحلي
 
 يتطلب Node.js 22.13 أو أحدث.
@@ -43,6 +47,7 @@ npx wrangler d1 create quran-attendance
 ```bash
 npm run db:deploy
 npx wrangler secret put TEACHER_INVITE
+npx wrangler secret put OWNER_KEY
 npm run deploy
 ```
 

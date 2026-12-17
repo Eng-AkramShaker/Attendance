@@ -23,8 +23,32 @@ export async function handleAttendance(request, env) {
         const key = String(x.key || '');
         if (key.length > 100)
             return response({ error: 'رابط غير صحيح.' }, 400);
+        const isOwner = !!env.OWNER_KEY && key === env.OWNER_KEY;
+        if (x.action === 'owner_list') {
+            if (!isOwner)
+                return response({ error: 'لوحة الإدارة خاصة بالمالك.' }, 403);
+            const circles = await all('SELECT id,title,teacher,admin,access,days,meeting,zone,archived,(SELECT COUNT(*) FROM attendance a WHERE a.circle=c.id) AS records FROM circles c ORDER BY archived, teacher, title');
+            const students = await all('SELECT circle,id,name,active FROM students ORDER BY rowid');
+            const byCircle = new Map();
+            for (const student of students) {
+                const list = byCircle.get(student.circle) || [];
+                list.push(student);
+                byCircle.set(student.circle, list);
+            }
+            return response({ circles: circles.map(c => ({ ...c, days: JSON.parse(c.days), students: byCircle.get(c.id) || [] })), stats: { circles: circles.length, students: students.length, records: circles.reduce((n, c) => n + Number(c.records), 0) } });
+        }
+        if (x.action === 'owner_archive') {
+            if (!isOwner)
+                return response({ error: 'لوحة الإدارة خاصة بالمالك.' }, 403);
+            if (typeof x.archived !== 'boolean')
+                return response({ error: 'اختيار غير صالح.' }, 400);
+            const result = await db.prepare('UPDATE circles SET archived=? WHERE id=?').bind(x.archived ? 1 : 0, String(x.id || '')).run();
+            if (!result.meta.changes)
+                return response({ error: 'الحلقة غير موجودة.' }, 404);
+            return response({ ok: true });
+        }
         if (x.action === 'create') {
-            if (!env.TEACHER_INVITE || key !== env.TEACHER_INVITE)
+            if (!(env.TEACHER_INVITE && key === env.TEACHER_INVITE) && !isOwner)
                 return response({ error: 'رابط إنشاء الحلقة غير صحيح.' }, 403);
             const f = config(x);
             const id = uuid(), admin = uuid(), access = uuid();
@@ -35,6 +59,8 @@ export async function handleAttendance(request, env) {
         const c = await get(adminAction ? 'SELECT * FROM circles WHERE admin=?' : 'SELECT * FROM circles WHERE access=?', key);
         if (!c)
             return response({ error: 'هذا الرابط غير صالح.' }, 404);
+        if (c.archived)
+            return response({ error: 'هذه الحلقة مؤرشفة حالياً.' }, 410);
         const t = clock(c.zone);
         if (x.action === 'admin')
             return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
