@@ -79,8 +79,13 @@ export async function handleAttendance(request, env) {
         if (c.archived)
             return response({ error: 'هذه الحلقة مؤرشفة حالياً.' }, 410);
         const t = clock(c.zone);
-        if (x.action === 'admin')
-            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, students: await all('SELECT id,name,pin FROM students WHERE circle=? AND active=1 ORDER BY rowid', c.id) });
+        if (x.action === 'admin') {
+            const month = t.date.slice(0, 7), year = Number(month.slice(0, 4)), monthNumber = Number(month.slice(5, 7));
+            const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+            const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+            const students = await all("SELECT s.id,s.name,s.pin,(SELECT COUNT(*) FROM attendance a WHERE a.circle=s.circle AND a.student=s.id AND a.state='present' AND a.date>=? AND a.date<?) AS monthlyPresent FROM students s WHERE s.circle=? AND s.active=1 ORDER BY s.rowid", month + '-01', nextMonth, c.id);
+            return response({ title: c.title, teacher: c.teacher, meeting: c.meeting, protected: !!c.protected, days: JSON.parse(c.days), start: '00:00', end: '23:59', zone: c.zone, access: c.access, month, daysInMonth, students });
+        }
         if (x.action === 'update') {
             const f = config(x);
             const found = await all('SELECT id,name FROM students WHERE circle=?', c.id);
